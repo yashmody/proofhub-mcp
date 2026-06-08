@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "proofhub": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/server.js"],
+      "env": {
+        "PROOFHUB_ACCOUNT": "${PROOFHUB_ACCOUNT}",
+        "PROOFHUB_API_KEY": "${PROOFHUB_API_KEY}"
+      }
+    }
+  }
+}

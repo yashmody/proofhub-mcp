@@ -1,0 +1,11 @@
+{
+  "name": "proofhub-mcp",
+  "owner": { "name": "Yash Mody" },
+  "plugins": [
+    {
+      "name": "proofhub",
+      "source": { "source": "github", "repo": "yashmody/proofhub-mcp" },
+      "description": "ProofHub MCP server + BMAD ticket-to-story sharder for Claude Code."
+    }
+  ]
+}
