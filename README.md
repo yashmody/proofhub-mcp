@@ -50,7 +50,7 @@ move of embedding full context so the dev agent isn't guessing. See `templates/s
 
 ```sh
 export PROOFHUB_ACCOUNT=... PROOFHUB_API_KEY=...
-npx proofhub-mcp proofhub projects          # or, installed: proofhub projects
+npx -p proofhub-mcp proofhub projects          # or, installed: proofhub projects
 proofhub tasks <projectId> <todolistId>
 proofhub comment <projectId> <todolistId> <ticket> --body "..."
 ```

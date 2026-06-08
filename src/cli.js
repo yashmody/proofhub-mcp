@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { ProofHubClient, asList } from './client.js';
 import { saveConfig, requireConfig } from './config.js';
+import { shardToStory } from './bmad.js';
 
 function parse(args) {
   const out = { _: [] };
@@ -113,7 +114,7 @@ const commands = {
     if (f.json) return console.log(JSON.stringify(data, null, 2));
     for (const t of asList(data, 'tasks')) {
       const done = field(t, 'completed') ? 'x' : ' ';
-      console.log(`  [${done}] ${field(t, 'id')}  ${field(t, 'title', 'name')}`);
+      console.log(`  [${done}] ${field(t, 'ticket', 'id')}  ${field(t, 'title', 'name')}`);
     }
   },
 
@@ -167,38 +168,18 @@ const commands = {
       const tlId = field(tl, 'id');
       for (const t of asList(await c.tasks(projectId, tlId), 'tasks')) {
         if (field(t, 'completed')) continue;
-        const id = field(t, 'id');
-        const title = field(t, 'title', 'name') || `task-${id}`;
-        const file = join(out, `${cfg.account.split('.')[0]}-${id}-${slug(title)}.md`);
+        const ref = field(t, 'ticket', 'id');
+        const title = field(t, 'title', 'name') || `task-${ref}`;
+        const file = join(out, `${cfg.account.split('.')[0]}-${ref}-${slug(title)}.md`);
         if (existsSync(file) && !f.force) continue; // preserve TM's edits
-        const brief = `---
-id: ${id}
-project: ${projectId}
-todolist: ${tlId}
-role: TBD            # TM: c0 | swe | devops | pb
-tier: TBD            # TM: S | M | L
-branch: feat/${slug(title)}
-status: todo
-gates: []
----
-
-## Brief
-${field(t, 'description') || title}
-
-## Acceptance
-- <observable outcomes>
-- make verify-scoped green
-- rv: APPROVE
-
-## Notes
-ProofHub task ${id} in project ${projectId} / todolist ${tlId}.
-`;
-        writeFileSync(file, brief);
+        // One canonical story shape — identical to the MCP `shard_to_story` tool (HTML
+        // stripped, role/tier suggested) rather than a second template that drifts.
+        writeFileSync(file, shardToStory(t, { project: projectId, todolist: tlId }));
         written++;
         console.log(`  wrote ${file}`);
       }
     }
-    console.log(`sync: ${written} brief(s) written to ${out}/`);
+    console.log(`sync: ${written} story file(s) written to ${out}/`);
   },
 
   async push(f) {
