@@ -43,7 +43,4 @@ it does not contain it.
 
 ## Layout
 
-`src/client.js` (v3 client) · `config.js` (key resolution) · `cli.js` (CLI) · `mcp.js` (stdio
-MCP server) · `tools.js` (MCP tool defs) · `bmad.js` (story sharder). `bin/proofhub.js` (CLI) ·
-`bin/server.js` (MCP entry). `.claude-plugin/{plugin,marketplace}.json` · `.mcp.json` ·
-`templates/story.md`.
+`src/client.js` (v3 client + stage/find helpers) · `src/config.js` (key resolution) · `src/state.js` (context state: project/todolist/stageOrder) · `src/cli.js` (CLI) · `src/mcp.js` (stdio MCP server) · `src/tools.js` (MCP tool defs — 16 tools) · `src/bmad.js` (story sharder) · `src/index.js` (package entry). `bin/proofhub.js` (CLI) · `bin/server.js` (MCP entry). `.claude-plugin/{plugin,marketplace}.json` · `.mcp.json` · `templates/story.md`.

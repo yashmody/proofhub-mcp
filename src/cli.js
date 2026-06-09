@@ -1,11 +1,12 @@
 // ProofHub CLI — `proofhub <command> [args] [--flags]`.
 import { join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { ProofHubClient, asList } from './client.js';
+import { ProofHubClient, asList, findTasksAcrossProject, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
 import { saveConfig, requireConfig } from './config.js';
+import { loadState, saveState, clearState, unsetKeys } from './state.js';
 import { shardToStory } from './bmad.js';
 
-function parse(args) {
+export function parse(args) {
   const out = { _: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -53,6 +54,41 @@ async function resolveTaskId(c, projectId, todolistId, ref) {
   }
 }
 
+// ── Context helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Merge explicit flags over saved context.
+ * f.project / f.todolist override state; missing keys fall through to saved state.
+ */
+function resolveCtx(f) {
+  const ctx = loadState();
+  return {
+    project: f.project || ctx.project,
+    todolist: f.todolist || ctx.todolist,
+    stageOrder: ctx.stageOrder,
+  };
+}
+
+/**
+ * Same as resolveCtx but throws an actionable error when a required key is missing.
+ * `need` is an array of key names: ['project'] | ['project','todolist'] etc.
+ */
+function requireCtx(f, need) {
+  const ctx = resolveCtx(f);
+  for (const key of need) {
+    if (!ctx[key]) {
+      const fix =
+        key === 'project'
+          ? 'Run `proofhub use <projectId>` or pass --project <id>'
+          : 'Run `proofhub use-list <todolistId>` or pass --todolist <id>';
+      throw new Error(`No ${key} in context. ${fix}`);
+    }
+  }
+  return ctx;
+}
+
+// ── Help ─────────────────────────────────────────────────────────────────────
+
 const HELP = `proofhub — bring-your-own-key CLI for the ProofHub v3 API
 
   proofhub login --account <subdomain> --key <key> [--ua "App (email)"]
@@ -67,9 +103,31 @@ const HELP = `proofhub — bring-your-own-key CLI for the ProofHub v3 API
   proofhub sync --project <projectId> [--out backlog] [--force]
   proofhub push --project <id> --todolist <id> --task <id> [--complete] [--comment "..."]
 
-Config: env PROOFHUB_ACCOUNT / PROOFHUB_API_KEY override the file at ~/.config/proofhub/config.json`;
+Context commands (set a current project/list once, then skip the IDs):
+  proofhub use <projectId>              save project to context
+  proofhub use-list <todolistId>        save todolist to context
+  proofhub status                       show current context
+  proofhub unset [project|list|stages|all]  clear part or all of context
+  proofhub lists [--project <id>]       list todolists in context project
+  proofhub stages [--set "A,B,C"] [--project <id>]
+                                        list stages (inferred); --set overrides order
 
-const commands = {
+Context-aware task commands (flags override context):
+  proofhub add "<title>" [--list <id>] [--project <id>] [--description "..."] [--due YYYY-MM-DD]
+  proofhub find "<text>" [--project <id>]   search tasks by title
+  proofhub done <ticket> [--project <id>] [--todolist <id>]
+  proofhub reopen <ticket> [--project <id>] [--todolist <id>]
+  proofhub note <ticket> --body "..." [--project <id>] [--todolist <id>]
+  proofhub stage <ticket> <stageName|id> [--project <id>] [--todolist <id>]
+  proofhub next <ticket> [--project <id>] [--todolist <id>]
+  proofhub move <ticket> --to-list <id> [--to-project <id>] [--project <id>] [--todolist <id>]
+
+Config: env PROOFHUB_ACCOUNT / PROOFHUB_API_KEY override the file at ~/.config/proofhub/config.json
+Context: env PROOFHUB_PROJECT / PROOFHUB_TODOLIST override ~/.config/proofhub/state.json`;
+
+// ── Command handlers ─────────────────────────────────────────────────────────
+
+export const commands = {
   help() {
     console.log(HELP);
   },
@@ -196,6 +254,227 @@ const commands = {
     console.log(
       `push: task ${task} updated${f.complete ? ' (completed)' : ''}${f.comment ? ' (commented)' : ''}.`
     );
+  },
+
+  // ── Context management ──────────────────────────────────────────────────────
+
+  async use(f) {
+    const [projectId] = f._;
+    if (!projectId) throw new Error('usage: proofhub use <projectId>');
+    saveState({ project: projectId });
+    console.log(`Context: project = ${projectId}`);
+  },
+
+  async 'use-list'(f) {
+    const [todolistId] = f._;
+    if (!todolistId) throw new Error('usage: proofhub use-list <todolistId>');
+    saveState({ todolist: todolistId });
+    console.log(`Context: todolist = ${todolistId}`);
+  },
+
+  async status() {
+    const ctx = loadState();
+    const envProject = process.env.PROOFHUB_PROJECT;
+    const envList = process.env.PROOFHUB_TODOLIST;
+    console.log('ProofHub context:');
+    console.log(`  project  : ${ctx.project || '(not set)'}${envProject ? ' [env]' : ''}`);
+    console.log(`  todolist : ${ctx.todolist || '(not set)'}${envList ? ' [env]' : ''}`);
+    if (ctx.stageOrder) {
+      console.log(`  stages   : ${ctx.stageOrder.join(' → ')}`);
+    }
+  },
+
+  async unset(f) {
+    const [what] = f._;
+    if (!what || what === 'all') {
+      clearState();
+      console.log('Context cleared.');
+    } else if (what === 'project') {
+      unsetKeys(['project']);
+      console.log('Context: project unset.');
+    } else if (what === 'list') {
+      unsetKeys(['todolist']);
+      console.log('Context: todolist unset.');
+    } else if (what === 'stages') {
+      unsetKeys(['stageOrder']);
+      console.log('Context: stageOrder unset.');
+    } else {
+      throw new Error('unset: expected project | list | stages | all');
+    }
+  },
+
+  async lists(f) {
+    const ctx = requireCtx(f, ['project']);
+    const data = await client().todolists(ctx.project);
+    for (const t of asList(data, 'todolists')) {
+      console.log(`  ${field(t, 'id')}  ${field(t, 'title', 'name')}`);
+    }
+  },
+
+  async stages(f) {
+    const ctx = requireCtx(f, ['project']);
+    const c = client();
+    if (f.set) {
+      const order = String(f.set).split(',').map((s) => s.trim()).filter(Boolean);
+      saveState({ stageOrder: order });
+      console.log(`Stage order saved: ${order.join(' → ')}`);
+      return;
+    }
+    const discovered = await stagesInProject(c, ctx.project);
+    if (discovered.length === 0) {
+      console.log('No stages found (scan tasks on the board to discover stages).');
+      return;
+    }
+    const order = ctx.stageOrder;
+    if (order && order.length > 0) {
+      console.log('Custom order (saved):');
+      for (const name of order) {
+        const s = discovered.find((d) => d.name.toLowerCase() === name.toLowerCase());
+        console.log(`  ${s ? s.id : '?'}  ${name}`);
+      }
+    } else {
+      console.log('Inferred order (id ascending):');
+      for (const s of discovered) {
+        console.log(`  ${s.id}  ${s.name}`);
+      }
+    }
+  },
+
+  // ── Context-aware task commands ─────────────────────────────────────────────
+
+  async add(f) {
+    const titleArg = f._[0];
+    const title = f.title || titleArg;
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    if (!title) throw new Error('usage: proofhub add "<title>" [--list <id>]');
+    const project = f.project || ctx.project;
+    const todolist = f.list || f.todolist || ctx.todolist;
+    const body = { title };
+    if (f.description) body.description = f.description;
+    if (f.due) body.due_date = f.due;
+    const res = await client().createTask(project, todolist, body);
+    console.log(`Created task ${field(res, 'id') || ''}: ${title}`);
+  },
+
+  async find(f) {
+    const [text] = f._;
+    if (!text) throw new Error('usage: proofhub find "<text>"');
+    const ctx = requireCtx(f, ['project']);
+    const results = await findTasksAcrossProject(client(), ctx.project, text);
+    if (results.length === 0) {
+      console.log('No matching tasks found.');
+      return;
+    }
+    for (const t of results) {
+      const done = t.completed ? 'x' : ' ';
+      const stage = t.stage ? ` [${t.stage.name}]` : '';
+      console.log(`  [${done}] ${t.ticket || t.id}  ${t.title || t.name}${stage}  (list ${t._todolist})`);
+    }
+  },
+
+  async done(f) {
+    const [ticket] = f._;
+    if (!ticket) throw new Error('usage: proofhub done <ticket>');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await c.updateTask(ctx.project, ctx.todolist, id, { completed: true });
+    console.log(`Marked task ${ticket} complete.`);
+  },
+
+  async reopen(f) {
+    const [ticket] = f._;
+    if (!ticket) throw new Error('usage: proofhub reopen <ticket>');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await c.updateTask(ctx.project, ctx.todolist, id, { completed: false });
+    console.log(`Reopened task ${ticket}.`);
+  },
+
+  async note(f) {
+    const [ticket] = f._;
+    if (!ticket || !f.body) throw new Error('usage: proofhub note <ticket> --body "..."');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await c.addComment(ctx.project, ctx.todolist, id, { content: f.body });
+    console.log(`Commented on task ${ticket}.`);
+  },
+
+  async stage(f) {
+    const [ticket, stageArg] = f._;
+    if (!ticket || !stageArg) throw new Error('usage: proofhub stage <ticket> <stageName|id>');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+
+    // Resolve stage name → numeric id if needed
+    let stageId = Number(stageArg);
+    if (isNaN(stageId)) {
+      const discovered = await stagesInProject(c, ctx.project);
+      const found = discovered.find(
+        (s) => s.name.toLowerCase() === String(stageArg).toLowerCase()
+      );
+      if (!found) {
+        const names = discovered.map((s) => `${s.id} ${s.name}`).join('\n  ');
+        throw new Error(
+          `Stage "${stageArg}" not found. Discovered stages:\n  ${names || '(none)'}`
+        );
+      }
+      stageId = found.id;
+    }
+
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await setStage(c, ctx.project, ctx.todolist, id, stageId);
+    console.log(`Task ${ticket} moved to stage ${stageArg}.`);
+  },
+
+  async next(f) {
+    const [ticket] = f._;
+    if (!ticket) throw new Error('usage: proofhub next <ticket>');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+
+    // Get the task's current stage
+    const taskData = await c.task(ctx.project, ctx.todolist, ticket);
+    const t = Array.isArray(taskData) ? taskData[0] : taskData;
+    const currentStage = t && t.stage;
+
+    // Discover all stages in the project
+    const stages = await stagesInProject(c, ctx.project);
+    if (stages.length === 0) {
+      throw new Error('No stages found on this board.');
+    }
+    if (stages.length === 1) {
+      throw new Error('Only one stage found — cannot advance further.');
+    }
+
+    const currentStageId = currentStage ? currentStage.id : null;
+    const next = nextStageHelper(stages, currentStageId, ctx.stageOrder);
+    if (!next) {
+      const name = currentStage ? currentStage.name : '(none)';
+      console.log(`Task ${ticket} is already at the final stage: ${name}`);
+      return;
+    }
+
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await setStage(c, ctx.project, ctx.todolist, id, next.id);
+    const fromName = currentStage ? currentStage.name : '(none)';
+    console.log(`Task ${ticket} advanced: ${fromName} → ${next.name}`);
+  },
+
+  async move(f) {
+    const [ticket] = f._;
+    const toList = f['to-list'];
+    if (!ticket || !toList) throw new Error('usage: proofhub move <ticket> --to-list <id> [--to-project <id>]');
+    const ctx = requireCtx(f, ['project', 'todolist']);
+    const c = client();
+    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
+    await moveTask(c, ctx.project, ctx.todolist, id, {
+      listId: toList,
+      toProject: f['to-project'],
+    });
+    console.log(`Task ${ticket} moved to list ${toList}${f['to-project'] ? ` (project ${f['to-project']})` : ''}.`);
   },
 };
 

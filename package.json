@@ -1,6 +1,6 @@
 {
   "name": "proofhub-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ProofHub for Claude Code — a zero-dependency MCP server (and CLI) over the ProofHub v3 API, with a BMAD ticket-to-story sharder. Bring your own key.",
   "type": "module",
   "bin": {
