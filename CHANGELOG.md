@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.1
+
+- **Config resolution ignores blank / unexpanded `${VAR}` env values** (`src/config.js`): when
+  `PROOFHUB_ACCOUNT` / `PROOFHUB_API_KEY` are absent from Claude Code's process environment, the
+  `.mcp.json` placeholder could arrive empty or as the literal `"${PROOFHUB_API_KEY}"` and get
+  sent as the key → ProofHub *WRONG ACCESS TOKEN (code 1001)*. Such values are now treated as
+  unset, so the `~/.config/proofhub/config.json` fallback (or a clear not-configured error)
+  takes over.
+- **Actionable not-configured message** (`NOT_CONFIGURED_HELP`, shared by the MCP server, the
+  CLI, and `doctor`): names the `.claude/settings.local.json` `env` block as the
+  launch-independent fix and warns that a `~/.zshrc` export isn't seen when Claude Code is
+  launched from the macOS Dock/Finder.
+- **Bundled slash commands** (`commands/`): `/proofhub:setup` (guided configure + verify) and
+  `/proofhub:help` (tools + context workflow) — now actually ship with the plugin (the prior
+  `/proofhub` command referenced in 0.3.0 notes was never bundled).
+- **New CLI verb `proofhub doctor`**: reports where each credential resolved from and makes a
+  live auth call, so a missing vs. present-but-rejected key is obvious. Added to `proofhub help`.
+- **`commands/` added to package `files`** so an npm publish includes the slash commands.
+
 ## 0.3.0
 
 - **Context store** (`src/state.js`): `loadState / saveState / clearState` persist the current project + todolist + optional stageOrder at `~/.config/proofhub/state.json` (overridable via `PROOFHUB_STATE_PATH`). Env vars `PROOFHUB_PROJECT` / `PROOFHUB_TODOLIST` win over file. Atomic write (tmp + rename), mode 0600.

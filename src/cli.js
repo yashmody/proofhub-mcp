@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { ProofHubClient, asList, findTasksAcrossProject, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
-import { saveConfig, requireConfig } from './config.js';
+import { saveConfig, requireConfig, loadConfig, configPath, NOT_CONFIGURED_HELP } from './config.js';
 import { loadState, saveState, clearState, unsetKeys } from './state.js';
 import { shardToStory } from './bmad.js';
 
@@ -92,6 +92,7 @@ function requireCtx(f, need) {
 const HELP = `proofhub — bring-your-own-key CLI for the ProofHub v3 API
 
   proofhub login --account <subdomain> --key <key> [--ua "App (email)"]
+  proofhub doctor                       diagnose config + auth (start here if it's not working)
   proofhub ping                         check auth (lists projects)
   proofhub projects [--json]
   proofhub todolists <projectId> [--json]
@@ -138,6 +139,31 @@ export const commands = {
     if (!account || !apiKey) throw new Error('login needs --account and --key (or the env vars)');
     const path = saveConfig({ account, apiKey, userAgent: f.ua });
     console.log(`Saved ProofHub config for "${account}" -> ${path}`);
+  },
+
+  // Diagnose configuration and connectivity in one shot — the first thing to run when the
+  // MCP server or CLI "isn't working". Reports where each value resolved from, then makes a
+  // real auth call so a wrong/expired key is caught (not just a present-but-invalid one).
+  async doctor() {
+    const cfg = loadConfig();
+    console.log('ProofHub config check:');
+    console.log(`  PROOFHUB_ACCOUNT : ${cfg.account ? `set (${cfg.account})` : 'MISSING'}`);
+    console.log(`  PROOFHUB_API_KEY : ${cfg.apiKey ? `set (${cfg.apiKey.length} chars)` : 'MISSING'}`);
+    console.log(`  config file      : ${configPath()}`);
+    if (!cfg.account || !cfg.apiKey) {
+      console.log('\n' + NOT_CONFIGURED_HELP);
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const projects = asList(await client().projects(), 'projects');
+      console.log(`\nOK — authenticated to ${cfg.account}. ${projects.length} project(s) visible.`);
+    } catch (e) {
+      console.log(`\nAuth FAILED: ${e.message}`);
+      console.log('\nThe credentials reached ProofHub but were rejected. Double-check the');
+      console.log('account subdomain and that the API key is current (ProofHub → avatar → Settings → API).');
+      process.exitCode = 1;
+    }
   },
 
   async ping() {

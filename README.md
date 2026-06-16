@@ -8,7 +8,8 @@ your own key; nothing about your account ships in the package.
   advance tasks through board stages, and shard tickets into self-contained BMAD stories.
 - **Context:** set a project + todolist once — skip the IDs for every subsequent call.
 - **CLI (bundled):** the same operations from your terminal, CI, or cron.
-- **`/proofhub` slash command:** global command routing all subcommands to MCP tools or CLI.
+- **Slash commands (bundled):** `/proofhub:setup` (guided config + verify) and `/proofhub:help`
+  (tools + context workflow).
 
 ## Install as a Claude Code plugin
 
@@ -17,16 +18,40 @@ your own key; nothing about your account ships in the package.
 /plugin install proofhub@proofhub-mcp
 ```
 
-Then provide your key (bring-your-own-key) by exporting these **before launching Claude Code**:
+Then provide your key (bring-your-own-key). The fastest path is the guided command — run
+**`/proofhub:setup`** and it will configure and verify for you. To do it by hand:
 
-```sh
-export PROOFHUB_ACCOUNT="yourteam"          # "yourteam" or "yourteam.proofhub.com"
-export PROOFHUB_API_KEY="your-api-key"      # ProofHub → profile → API access
-claude
+**Recommended — `.claude/settings.local.json` (launch-independent).** Add an `env` block to the
+project's gitignored `.claude/settings.local.json`, then **fully restart Claude Code**:
+
+```json
+{
+  "env": {
+    "PROOFHUB_ACCOUNT": "yourteam",
+    "PROOFHUB_API_KEY": "your-api-key"
+  }
+}
 ```
 
-Run `/mcp` to confirm the `proofhub` server is connected. Tools then appear as
-`mcp__proofhub__list_tasks`, `mcp__proofhub__create_task`, `mcp__proofhub__shard_to_story`, etc.
+> ⚠️ A shell `export` in `~/.zshrc` works **only** when you launch Claude Code from a terminal.
+> Started from the macOS Dock/Finder, Claude Code doesn't source your shell, so the `.mcp.json`
+> placeholder `${PROOFHUB_API_KEY}` resolves empty and ProofHub returns *WRONG ACCESS TOKEN
+> (code 1001)*. The `settings.local.json` env block avoids that. `.claude/settings.json` is
+> committed — never put the key there.
+
+Alternatives:
+
+```sh
+# Config file — any terminal, persists at ~/.config/proofhub/config.json (chmod 600)
+proofhub login --account yourteam --key your-api-key
+
+# Shell env — only if you always launch Claude Code from a terminal
+export PROOFHUB_ACCOUNT="yourteam" PROOFHUB_API_KEY="your-api-key" && claude
+```
+
+Run `/mcp` to confirm the `proofhub` server is connected (or `proofhub doctor` from a terminal).
+Tools then appear as `mcp__proofhub__list_tasks`, `mcp__proofhub__create_task`,
+`mcp__proofhub__shard_to_story`, etc. Stuck? `/proofhub:setup` diagnoses and fixes it.
 
 ## Context + stages
 
