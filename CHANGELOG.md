@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Maintenance release — version bump only; no functional changes since 0.4.0.
+
 ## 0.4.0
 
 - **Fix — stage/board tools were broken at the MCP layer** (two stacked bugs, both verified against a live board):
