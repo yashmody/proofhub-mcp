@@ -147,6 +147,19 @@ export async function findTasksAcrossProject(client, project, text, { maxLists =
 }
 
 /**
+ * Resolve a task by its human ticket number OR internal id, via the LIST endpoint.
+ * ProofHub's single-task GET (`GET …/tasks/{ref}`) does NOT honour a ticket number on every
+ * board — it returns the whole collection, so callers that trusted it silently resolved to the
+ * first task. The list endpoint is reliable, so we match against it. Returns the full task
+ * object (with its internal `id` and current `stage`), or null if no task matches.
+ */
+export async function findTaskByRef(client, project, todolist, ref) {
+  const tasks = asList(await client.tasks(project, todolist), 'tasks');
+  const s = String(ref);
+  return tasks.find((t) => String(t.ticket) === s || String(t.id) === s) || null;
+}
+
+/**
  * Collect distinct stages from all tasks in the project.
  * Returns [{id, name}] sorted by id ascending (best-effort board order).
  * Capped at maxLists todolists.
@@ -198,26 +211,25 @@ export function nextStage(stages, currentStageId, stageOrder) {
 }
 
 /**
- * Move a task to another list/project (board move).
- * Body: { move_task: true, list_id, [stage], [project], id }
+ * Move a task to another list (and optionally another project) — a board move.
+ * ProofHub's move endpoint requires `project` in the body whenever `move_task:true`; omitting it
+ * returns HTTP-200 `{code:1301}` "Invalid request". Default it to the source project so a
+ * same-project, cross-list move works; override with the target project when moving across.
+ * Body: { move_task: true, list_id, project, id, [stage] }
  */
 export async function moveTask(client, project, todolist, taskId, { listId, stage, toProject } = {}) {
-  const body = { move_task: true, list_id: listId, id: taskId };
+  const body = { move_task: true, list_id: listId, id: taskId, project: toProject != null ? toProject : project };
   if (stage != null) body.stage = stage;
-  if (toProject != null) body.project = toProject;
   return client.updateTask(project, todolist, taskId, body);
 }
 
 /**
- * Change a task's stage without moving it to a different list/project.
- * Uses move_task:true with the same list — the safe choice per ProofHub's PUT endpoint;
- * setting stage alone via PUT appears to require move_task:true even for same-list moves.
+ * Change a task's stage (board column) in place. A plain update with just `{ stage }` is accepted
+ * by ProofHub and performs a real transition (verified live, both directions); it also tolerates a
+ * same-stage no-op. The move-shaped body (`move_task:true`) is the WRONG tool here — without a
+ * `project` field it returns HTTP-200 `{code:1301}` "Invalid request", and even with `project` it
+ * rejects a move to the stage the task is already in.
  */
 export async function setStage(client, project, todolist, taskId, stageId) {
-  return client.updateTask(project, todolist, taskId, {
-    move_task: true,
-    list_id: todolist,
-    stage: stageId,
-    id: taskId,
-  });
+  return client.updateTask(project, todolist, taskId, { stage: stageId });
 }

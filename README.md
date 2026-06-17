@@ -75,28 +75,28 @@ order defaults to stage-id ascending (best-effort board order). Override with:
 /proofhub stages --set "Backlog,In Progress,Review,Done"
 ```
 
-Or via the MCP tool: `proofhub_set_context` with `stageOrder: "Backlog,In Progress,Review,Done"`.
+Or via the MCP tool: `set_context` with `stageOrder: "Backlog,In Progress,Review,Done"`.
 
 ## MCP tools (16)
 
 | Tool | Does |
 |---|---|
-| `proofhub_set_context` | save project / todolist / stageOrder as context |
-| `proofhub_get_context` | show current context |
-| `proofhub_list_projects` | list projects |
-| `proofhub_list_todolists` | list task lists (defaults to context) |
-| `proofhub_list_tasks` | list tasks in a todolist (defaults to context) |
-| `proofhub_get_task` | full JSON for one task (defaults to context) |
-| `proofhub_create_task` | create a task (defaults to context) |
-| `proofhub_comment` | comment on a task (defaults to context) |
-| `proofhub_complete` | mark a task complete (defaults to context) |
-| `proofhub_reopen` | reopen (un-complete) a task (defaults to context) |
-| `proofhub_find_task` | search tasks by title across all lists (defaults to context) |
-| `proofhub_list_stages` | discover board stages in id-ascending order (defaults to context) |
-| `proofhub_set_stage` | move task to a specific stage by name or id (defaults to context) |
-| `proofhub_next_stage` | advance task one stage forward automatically (defaults to context) |
-| `proofhub_move_task` | move task to another list / project (defaults to context) |
-| `proofhub_shard_to_story` | **BMAD:** shard a ticket into a self-contained story file |
+| `set_context` | save project / todolist / stageOrder as context |
+| `get_context` | show current context |
+| `list_projects` | list projects |
+| `list_todolists` | list task lists (defaults to context) |
+| `list_tasks` | list tasks in a todolist (defaults to context) |
+| `get_task` | full JSON for one task (defaults to context) |
+| `create_task` | create a task (defaults to context) |
+| `comment` | comment on a task (defaults to context) |
+| `complete` | mark a task complete (defaults to context) |
+| `reopen` | reopen (un-complete) a task (defaults to context) |
+| `find_task` | search tasks by title across all lists (defaults to context) |
+| `list_stages` | discover board stages in id-ascending order (defaults to context) |
+| `set_stage` | move task to a specific stage by name or id (defaults to context) |
+| `next_stage` | advance task one stage forward automatically (defaults to context) |
+| `move_task` | move task to another list / project (defaults to context) |
+| `shard_to_story` | **BMAD:** shard a ticket into a self-contained story file |
 
 All task-scoped tools accept `project` and `todolist` as optional overrides; they default to
 saved context. `required` is `[]` on those tools.
@@ -113,7 +113,7 @@ saved context. `required` is `[]` on those tools.
 
 ## BMAD sharding
 
-`proofhub_shard_to_story` turns a ProofHub ticket into a story with *Context / Acceptance
+`shard_to_story` turns a ProofHub ticket into a story with *Context / Acceptance
 Criteria / Dev Notes / Tasks-Subtasks* and a suggested owner role + model tier — BMAD's core
 move of embedding full context so the dev agent isn't guessing. See `templates/story.md`.
 
@@ -140,7 +140,8 @@ proofhub comment <projectId> <todolistId> <ticket> --body "..."
 - ProofHub returns some errors as HTTP 200 with a `{code,message}` envelope — the client
   surfaces those as errors. Mutations resolve the internal task id from the ticket number
   automatically.
-- Stage-only moves use `move_task: true` with the same list — required per ProofHub PUT semantics.
+- In-list stage changes use a plain `{ stage }` PUT. A cross-list move uses `move_task: true` and
+  **must include `project`** — ProofHub returns a `{code:1301}` "Invalid request" without it.
 
 ```sh
 npm test      # no-network self-test

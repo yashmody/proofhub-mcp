@@ -21,4 +21,4 @@ function getClient() {
   return cached;
 }
 
-runMcpServer({ name: 'proofhub', version: '0.3.0', tools: buildTools(getClient) });
+runMcpServer({ name: 'proofhub', version: '0.4.0', tools: buildTools(getClient) });

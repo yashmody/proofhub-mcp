@@ -37,8 +37,13 @@ it does not contain it.
 
 - ProofHub returns some errors as **HTTP 200** with a `{code,message}` envelope — `client.js`
   surfaces those as throws. A naive `res.ok` check reports failed writes as success.
-- **Mutations need the internal task id**, not the human ticket number (GET accepts the ticket
-  number). `tools.js` and the CLI resolve it automatically — keep that.
+- **Mutations need the internal task id**, not the human ticket number — and the single-task GET
+  does **not** reliably accept the ticket number: on some boards it ignores the path id and returns
+  the whole task list, so a naive resolver silently picks the *first* task. `tools.js`/CLI resolve
+  the id via the **list** endpoint (`findTaskByRef` in `client.js`) — keep that, never GET-by-ticket.
+- **Stage moves:** an in-list stage change is a plain `{ stage }` PUT. A cross-list move uses
+  `move_task:true` and **must include `project`** — ProofHub returns HTTP-200 `{code:1301}`
+  "Invalid request" without it (and rejects a `move_task` to the stage the task is already in).
 - Rate limit ~25 req / 10s; `client.js` throttles and honours `Retry-After`.
 
 ## Layout

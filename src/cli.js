@@ -1,7 +1,7 @@
 // ProofHub CLI — `proofhub <command> [args] [--flags]`.
 import { join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { ProofHubClient, asList, findTasksAcrossProject, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
+import { ProofHubClient, asList, findTasksAcrossProject, findTaskByRef, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
 import { saveConfig, requireConfig, loadConfig, configPath, NOT_CONFIGURED_HELP } from './config.js';
 import { loadState, saveState, clearState, unsetKeys } from './state.js';
 import { shardToStory } from './bmad.js';
@@ -42,13 +42,13 @@ function client() {
   return new ProofHubClient(requireConfig());
 }
 
-// ProofHub quirk: GET accepts the human "ticket" number, but mutations (PUT/POST) need the
-// task's internal `id`. Resolve it so callers can always pass the friendly ticket number.
+// ProofHub quirk: mutations (PUT/POST) need the task's internal `id`. The single-task GET does
+// NOT reliably honour the human "ticket" number (it returns the whole list), so resolve the id
+// via the list endpoint — callers can always pass the friendly ticket number.
 async function resolveTaskId(c, projectId, todolistId, ref) {
   try {
-    const r = await c.task(projectId, todolistId, ref);
-    const t = Array.isArray(r) ? r[0] : r;
-    return t && t.id ? t.id : ref;
+    const t = await findTaskByRef(c, projectId, todolistId, ref);
+    return t && t.id != null ? t.id : ref;
   } catch {
     return ref;
   }
@@ -205,7 +205,10 @@ export const commands = {
   async get(f) {
     const [projectId, todolistId, taskId] = f._;
     if (!taskId) throw new Error('usage: proofhub get <projectId> <todolistId> <taskId>');
-    console.log(JSON.stringify(await client().task(projectId, todolistId, taskId), null, 2));
+    const c = client();
+    const found = await findTaskByRef(c, projectId, todolistId, taskId);
+    if (!found) throw new Error(`Task ${taskId} not found in todolist ${todolistId}.`);
+    console.log(JSON.stringify(await c.task(projectId, todolistId, found.id), null, 2));
   },
 
   async create(f) {
@@ -461,10 +464,10 @@ export const commands = {
     const ctx = requireCtx(f, ['project', 'todolist']);
     const c = client();
 
-    // Get the task's current stage
-    const taskData = await c.task(ctx.project, ctx.todolist, ticket);
-    const t = Array.isArray(taskData) ? taskData[0] : taskData;
-    const currentStage = t && t.stage;
+    // Resolve the task (and its current stage) via the list endpoint
+    const t = await findTaskByRef(c, ctx.project, ctx.todolist, ticket);
+    if (!t) throw new Error(`Task ${ticket} not found in todolist ${ctx.todolist}.`);
+    const currentStage = t.stage;
 
     // Discover all stages in the project
     const stages = await stagesInProject(c, ctx.project);
@@ -483,8 +486,7 @@ export const commands = {
       return;
     }
 
-    const id = await resolveTaskId(c, ctx.project, ctx.todolist, ticket);
-    await setStage(c, ctx.project, ctx.todolist, id, next.id);
+    await setStage(c, ctx.project, ctx.todolist, t.id, next.id);
     const fromName = currentStage ? currentStage.name : '(none)';
     console.log(`Task ${ticket} advanced: ${fromName} → ${next.name}`);
   },
