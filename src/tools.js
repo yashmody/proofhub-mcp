@@ -1,17 +1,18 @@
 // MCP tool definitions — thin wrappers over ProofHubClient, plus the BMAD sharder.
 // getClient() is lazy so `tools/list` works without credentials; a tools/call without
 // credentials returns a clear error instead of crashing the server.
-import { asList, findTasksAcrossProject, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
+import { asList, findTasksAcrossProject, findTaskByRef, stagesInProject, nextStage as nextStageHelper, moveTask, setStage } from './client.js';
 import { loadState, saveState, clearState } from './state.js';
 import { shardToStory } from './bmad.js';
 
 const one = (r) => (Array.isArray(r) ? r[0] : r);
 
-// ProofHub quirk: GET accepts the human ticket number, mutations need the internal id.
+// ProofHub quirk: mutations need the internal id. The single-task GET does NOT reliably honour
+// the human ticket number (it returns the whole list), so resolve via the list endpoint.
 async function internalId(c, project, todolist, ref) {
   try {
-    const t = one(await c.task(project, todolist, ref));
-    return t && t.id ? t.id : ref;
+    const t = await findTaskByRef(c, project, todolist, ref);
+    return t && t.id != null ? t.id : ref;
   } catch {
     return ref;
   }
@@ -29,7 +30,7 @@ export function buildTools(getClient, getState = loadState) {
   return [
     // ── Context tools ─────────────────────────────────────────────────────────
     {
-      name: 'proofhub_set_context',
+      name: 'set_context',
       description: 'Save the current project and/or todolist as context so other tools can be called without explicit IDs. Also accepts an optional stageOrder (comma-separated stage names) to override the inferred board order.',
       inputSchema: S({
         project: str('project id to save as default context'),
@@ -51,12 +52,12 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_get_context',
+      name: 'get_context',
       description: 'Show the currently saved context (project, todolist, stageOrder).',
       inputSchema: S({}),
       handler: async () => {
         const ctx = getState();
-        if (Object.keys(ctx).length === 0) return 'No context saved. Use proofhub_set_context to save project/todolist.';
+        if (Object.keys(ctx).length === 0) return 'No context saved. Use set_context to save project/todolist.';
         const lines = [];
         if (ctx.project) lines.push(`project: ${ctx.project}`);
         if (ctx.todolist) lines.push(`todolist: ${ctx.todolist}`);
@@ -67,7 +68,7 @@ export function buildTools(getClient, getState = loadState) {
 
     // ── Original tools (with context fallback on task-scoped ones) ────────────
     {
-      name: 'proofhub_list_projects',
+      name: 'list_projects',
       description: 'List all ProofHub projects (id and title).',
       inputSchema: S({}),
       handler: async () => {
@@ -76,19 +77,19 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_list_todolists',
+      name: 'list_todolists',
       description: 'List the task lists (todolists) in a project (defaults to context).',
       inputSchema: S({ project: str('project id (defaults to context)') }),
       handler: async ({ project } = {}) => {
         const ctx = getState();
         const proj = project || ctx.project;
-        if (!proj) return 'Error: no project provided and no project in context. Use proofhub_set_context first.';
+        if (!proj) return 'Error: no project provided and no project in context. Use set_context first.';
         const items = asList(await getClient().todolists(proj), 'todolists');
         return items.map((t) => `${t.id}  ${t.title || t.name}`).join('\n') || 'no todolists';
       },
     },
     {
-      name: 'proofhub_list_tasks',
+      name: 'list_tasks',
       description: 'List tasks in a todolist (completion flag, ticket number, title). project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -98,7 +99,7 @@ export function buildTools(getClient, getState = loadState) {
         const ctx = getState();
         const proj = project || ctx.project;
         const list = todolist || ctx.todolist;
-        if (!proj || !list) return 'Error: project and todolist are required (or set context with proofhub_set_context).';
+        if (!proj || !list) return 'Error: project and todolist are required (or set context with set_context).';
         const items = asList(await getClient().tasks(proj, list), 'tasks');
         return (
           items
@@ -108,7 +109,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_get_task',
+      name: 'get_task',
       description: 'Get the full JSON of a single task (accepts the ticket number). project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -120,11 +121,14 @@ export function buildTools(getClient, getState = loadState) {
         const proj = project || ctx.project;
         const list = todolist || ctx.todolist;
         if (!proj || !list || !task) return 'Error: task is required; project and todolist default to context.';
-        return JSON.stringify(one(await getClient().task(proj, list, task)), null, 2);
+        const c = getClient();
+        const found = await findTaskByRef(c, proj, list, task);
+        if (!found) return `Task ${task} not found in todolist ${list}.`;
+        return JSON.stringify(one(await c.task(proj, list, found.id)), null, 2);
       },
     },
     {
-      name: 'proofhub_create_task',
+      name: 'create_task',
       description: 'Create a task in a todolist. project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -146,7 +150,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_comment',
+      name: 'comment',
       description: 'Add a comment to a task (resolves the internal id automatically). project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -166,7 +170,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_complete',
+      name: 'complete',
       description: 'Mark a task complete (resolves the internal id automatically). project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -185,7 +189,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_shard_to_story',
+      name: 'shard_to_story',
       description:
         'BMAD: shard a ProofHub task into a self-contained story file (Context / Acceptance Criteria / Dev Notes / Tasks) a dev agent can act on without re-opening the ticket. Includes a suggested role + tier. project and todolist default to context.',
       inputSchema: S({
@@ -205,7 +209,7 @@ export function buildTools(getClient, getState = loadState) {
 
     // ── New tools ─────────────────────────────────────────────────────────────
     {
-      name: 'proofhub_find_task',
+      name: 'find_task',
       description: 'Search for tasks by title substring across all todolists in a project. project defaults to context.',
       inputSchema: S({
         text: str('substring to search for (case-insensitive)'),
@@ -226,7 +230,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_reopen',
+      name: 'reopen',
       description: 'Reopen (un-complete) a task. project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -245,7 +249,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_list_stages',
+      name: 'list_stages',
       description: 'Discover and list the stages (board columns) in a project, ordered by id ascending. project defaults to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -253,7 +257,7 @@ export function buildTools(getClient, getState = loadState) {
       handler: async ({ project } = {}) => {
         const ctx = getState();
         const proj = project || ctx.project;
-        if (!proj) return 'Error: project is required (or set context with proofhub_set_context).';
+        if (!proj) return 'Error: project is required (or set context with set_context).';
         const stages = await stagesInProject(getClient(), proj);
         if (stages.length === 0) return 'No stages found on this board (scan tasks on the board to discover stages).';
         const orderNote = ctx.stageOrder ? ` (custom order: ${ctx.stageOrder.join(' → ')})` : '';
@@ -261,7 +265,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_set_stage',
+      name: 'set_stage',
       description: 'Move a task to a specific stage (board column) by stage name or numeric id. project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -291,7 +295,7 @@ export function buildTools(getClient, getState = loadState) {
       },
     },
     {
-      name: 'proofhub_next_stage',
+      name: 'next_stage',
       description: 'Automatically advance a task one stage forward on the board (inferred from stage ids; stageOrder context overrides order). project and todolist default to context.',
       inputSchema: S({
         project: str('project id (defaults to context)'),
@@ -305,9 +309,9 @@ export function buildTools(getClient, getState = loadState) {
         if (!proj || !list || !task) return 'Error: task is required; project and todolist default to context.';
         const c = getClient();
 
-        const taskData = await c.task(proj, list, task);
-        const t = Array.isArray(taskData) ? taskData[0] : taskData;
-        const currentStage = t && t.stage;
+        const t = await findTaskByRef(c, proj, list, task);
+        if (!t) return `Task ${task} not found in todolist ${list}.`;
+        const currentStage = t.stage;
 
         const stages = await stagesInProject(c, proj);
         if (stages.length === 0) return 'No stages found on this board.';
@@ -319,14 +323,13 @@ export function buildTools(getClient, getState = loadState) {
           return `Task ${task} is already at the final stage: ${name}`;
         }
 
-        const id = await internalId(c, proj, list, task);
-        await setStage(c, proj, list, id, next.id);
+        await setStage(c, proj, list, t.id, next.id);
         const fromName = currentStage ? currentStage.name : '(none)';
         return `Task ${task} advanced: ${fromName} → ${next.name}`;
       },
     },
     {
-      name: 'proofhub_move_task',
+      name: 'move_task',
       description: 'Move a task to a different todolist (and optionally a different project). project and todolist default to context.',
       inputSchema: S({
         project: str('source project id (defaults to context)'),

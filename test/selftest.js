@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync, unlinkSync } from 'node:fs';
-import { ProofHubClient, asList, matchTasks, nextStage } from '../src/client.js';
+import { ProofHubClient, asList, matchTasks, nextStage, findTaskByRef, setStage, moveTask } from '../src/client.js';
 import { buildTools } from '../src/tools.js';
 import { shardToStory } from '../src/bmad.js';
 
@@ -56,6 +56,39 @@ assert.equal(nextStage(stages, 10, customOrder), null); // Backlog is last in cu
 
 // empty stages
 assert.equal(nextStage([], 10, null), null);
+
+// ── findTaskByRef / setStage / moveTask (offline, fake client) ────────────────
+// Locks in the v0.3.1 fixes: (a) ticket→id resolves via the LIST endpoint, not the single-task
+// GET (which returns the whole list, so a naive resolver picked the first task); (b) setStage
+// sends a plain { stage } body; (c) moveTask always includes `project` (ProofHub 1301s without it).
+{
+  const calls = [];
+  const fake = {
+    tasks: async () => ({
+      tasks: [
+        { id: 111, ticket: '295461', title: 'first', stage: { id: 10, name: 'To-Do' } },
+        { id: 222, ticket: '295622', title: 'second', stage: { id: 20, name: 'Done' } },
+      ],
+    }),
+    updateTask: async (p, l, t, body) => { calls.push({ p, l, t, body }); return { ok: true }; },
+  };
+
+  // resolve by ticket and by internal id; a miss returns null (caller then errors loudly)
+  assert.equal((await findTaskByRef(fake, 'P', 'L', '295622')).id, 222);   // by ticket
+  assert.equal((await findTaskByRef(fake, 'P', 'L', 222)).id, 222);        // by internal id
+  assert.equal((await findTaskByRef(fake, 'P', 'L', '295461')).ticket, '295461');
+  assert.equal(await findTaskByRef(fake, 'P', 'L', '999999'), null);
+
+  // setStage sends a plain { stage } body (NOT the move_task envelope) — the in-list 1301 fix
+  await setStage(fake, 'P', 'L', 222, 30);
+  assert.deepEqual(calls.at(-1).body, { stage: 30 });
+
+  // moveTask always carries `project` (defaults to the source project) — the cross-list 1301 fix
+  await moveTask(fake, 'P', 'L', 222, { listId: 'L2' });
+  assert.deepEqual(calls.at(-1).body, { move_task: true, list_id: 'L2', id: 222, project: 'P' });
+  await moveTask(fake, 'P', 'L', 222, { listId: 'L2', toProject: 'P2', stage: 5 });
+  assert.deepEqual(calls.at(-1).body, { move_task: true, list_id: 'L2', id: 222, project: 'P2', stage: 5 });
+}
 
 // ── state round-trip (via PROOFHUB_STATE_PATH env) ───────────────────────────
 const testStatePath = join(tmpdir(), `proofhub-selftest-state-${process.pid}.json`);
@@ -110,23 +143,23 @@ const names = tools.map((t) => t.name);
 // All 16 expected tools are present
 for (const expected of [
   // original 8
-  'proofhub_list_projects',
-  'proofhub_list_todolists',
-  'proofhub_list_tasks',
-  'proofhub_get_task',
-  'proofhub_create_task',
-  'proofhub_comment',
-  'proofhub_complete',
-  'proofhub_shard_to_story',
+  'list_projects',
+  'list_todolists',
+  'list_tasks',
+  'get_task',
+  'create_task',
+  'comment',
+  'complete',
+  'shard_to_story',
   // new 8
-  'proofhub_set_context',
-  'proofhub_get_context',
-  'proofhub_find_task',
-  'proofhub_reopen',
-  'proofhub_list_stages',
-  'proofhub_set_stage',
-  'proofhub_next_stage',
-  'proofhub_move_task',
+  'set_context',
+  'get_context',
+  'find_task',
+  'reopen',
+  'list_stages',
+  'set_stage',
+  'next_stage',
+  'move_task',
 ]) {
   assert.ok(names.includes(expected), `missing tool: ${expected}`);
 }
@@ -142,16 +175,16 @@ for (const t of tools) {
 
 // Task-scoped tools should have required: [] (context fallback — no required fields)
 const taskScoped = [
-  'proofhub_list_tasks',
-  'proofhub_get_task',
-  'proofhub_create_task',
-  'proofhub_comment',
-  'proofhub_complete',
-  'proofhub_shard_to_story',
-  'proofhub_reopen',
-  'proofhub_set_stage',
-  'proofhub_next_stage',
-  'proofhub_move_task',
+  'list_tasks',
+  'get_task',
+  'create_task',
+  'comment',
+  'complete',
+  'shard_to_story',
+  'reopen',
+  'set_stage',
+  'next_stage',
+  'move_task',
 ];
 for (const toolName of taskScoped) {
   const tool = tools.find((t) => t.name === toolName);
@@ -159,9 +192,9 @@ for (const toolName of taskScoped) {
   assert.deepEqual(tool.inputSchema.required, [], `${toolName} should have required: []`);
 }
 
-// ── proofhub_get_context uses getState ───────────────────────────────────────
+// ── get_context uses getState ───────────────────────────────────────
 _memState = {};
-const getCtxTool = tools.find((t) => t.name === 'proofhub_get_context');
+const getCtxTool = tools.find((t) => t.name === 'get_context');
 const emptyCtxResult = await getCtxTool.handler({});
 assert.ok(emptyCtxResult.includes('No context'), `expected no-context message, got: ${emptyCtxResult}`);
 

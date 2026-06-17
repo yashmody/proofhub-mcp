@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Fix — stage/board tools were broken at the MCP layer** (two stacked bugs, both verified against a live board):
+  - **Ticket→internal-id resolution** trusted the single-task `GET …/tasks/{ticket}`, but ProofHub ignores the ticket on that endpoint and returns the **whole list** — so `get_task` / `set_stage` / `next_stage` (and latently `comment` / `complete` / `reopen`) resolved every ticket to the **first task in the list**. Now resolved via the list endpoint (`findTaskByRef` in `client.js`); applied to the MCP tools and the CLI for parity.
+  - **`setStage` body** sent `move_task:true` **without `project`**, which ProofHub rejects with HTTP-200 `{code:1301}` "Invalid request". In-list stage changes now use a plain `{ stage }` PUT. `moveTask` now always includes `project` (defaults to the source project) for the same reason.
+- **Breaking — MCP tool names dropped the redundant `proofhub_` prefix** (`proofhub_set_stage` → `set_stage`, etc.), so they surface to Claude as `mcp__proofhub__set_stage` instead of `mcp__proofhub__proofhub_set_stage`. The marketplace name, plugin name, MCP server key, and install command are unchanged. Update any scripts that referenced the old tool names.
+- **`/proofhub` slash command is now bundled in the plugin** at `commands/proofhub.md` (v0.3.0 only created it as a global `~/.claude/commands/` file, so it never shipped on install). Joins the `/proofhub:setup` and `/proofhub:help` commands from 0.3.1; routes every subcommand to the `mcp__proofhub__*` tools, falling back to the bundled CLI for `login`/`ping`/`sync`/`push`/`unset`.
+- New offline regression tests for `findTaskByRef`, `setStage`, and `moveTask` body shapes.
+
 ## 0.3.1
 
 - **Config resolution ignores blank / unexpanded `${VAR}` env values** (`src/config.js`): when
